@@ -11,11 +11,9 @@ import java.util.Map;
 
 public class ServerChronoState extends Packet implements ChronoState {
     private static final long[] TICK_LAG_THRESHOLDS_NANOS = {
-            150_000_000L,
-            250_000_000L,
-            300_000_000L
+            200_000_000L,
     };
-    private static final int[] TICK_LAG_FUTURE_TICKS = {30, 50, 60};
+    private static final int[] TICK_LAG_FUTURE_TICKS = {40};
     private static final long TICK_LAG_BOOST_NANOS = 5_000_000_000L;
 
     private final static Map<World, ServerChronoState> states = new HashMap<>();

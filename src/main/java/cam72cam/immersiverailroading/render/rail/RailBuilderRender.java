@@ -25,7 +25,7 @@ public class RailBuilderRender {
 
     static final class Geometry {
         final TrackModel track;
-        private final List<TrackModel.Part> parts;
+        final List<TrackModel.Part> parts;
         private VBO vbo;
 
         Geometry(TrackModel track, List<TrackModel.Part> parts) {

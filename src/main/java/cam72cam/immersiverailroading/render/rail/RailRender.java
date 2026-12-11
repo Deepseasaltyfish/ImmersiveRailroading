@@ -99,11 +99,16 @@ public class RailRender {
 
 	public void renderPlacedRail(World world, Vec3i pos, RenderState state) {
 		if (info.settings.type.isTable()) {
-			renderRailModel(state.translate(info.placementInfo.placementPosition));
+			if (PlacedRailBatch.collectOnly(state)) {
+				load();
+				RailBuilderRender.getGeometry(info, renderData, info.uniqueID);
+			} else {
+				renderRailModel(state.translate(info.placementInfo.placementPosition));
+			}
 		} else if (!isLoaded) {
 			startLoad();
 		} else {
-			PlacedRailBatch.submit(world, pos, info.placementInfo.placementPosition, info, renderData, info.uniqueID, state);
+			PlacedRailBatch.submit(world, pos, info.placementInfo.placementPosition, info, renderData, info.uniqueID, state, true);
 		}
 	}
 
@@ -127,7 +132,7 @@ public class RailRender {
 			placedSwitchCache.put(key, sections);
 		}
 		for (SwitchRenderData section : sections.getNow(List.of())) {
-			PlacedRailBatch.submit(world, rootPos, section.origin(), section.info(), section.pieces(), section.modelKey(), state);
+			PlacedRailBatch.submit(world, rootPos, section.origin(), section.info(), section.pieces(), section.modelKey(), state, false);
 		}
 	}
 

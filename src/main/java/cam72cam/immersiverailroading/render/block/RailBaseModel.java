@@ -3,6 +3,7 @@ package cam72cam.immersiverailroading.render.block;
 import cam72cam.immersiverailroading.IRItems;
 import cam72cam.immersiverailroading.library.Augment;
 import cam72cam.immersiverailroading.library.Gauge;
+import cam72cam.immersiverailroading.render.rail.PlacedRailBatch;
 import cam72cam.immersiverailroading.render.rail.RailRender;
 import cam72cam.immersiverailroading.tile.TileRail;
 import cam72cam.immersiverailroading.tile.TileRailBase;
@@ -17,23 +18,23 @@ import util.Matrix4;
 
 public class RailBaseModel {
 	public static StandardModel getModel(TileRailBase te) {
-		ItemStack bed = te.getRenderRailBed();
-		if (bed == null) {
+		boolean skipBed = PlacedRailBatch.skipRailBed();
+		if (skipBed && (PlacedRailBatch.skipRailRenderer() || !(te instanceof TileRail))) {
+			return null;
+		}
+		ItemStack bed = skipBed ? null : te.getRenderRailBed();
+		if (!skipBed && bed == null) {
             // wait for tile to be initialized
 			return null;
 		}
-
-		float bedHeight = te.getBedHeight();
-        Plane bedFace = te.getBedFace();
-		int snow = te.getSnowLayers();
-		Augment augment = te.getAugment();
-		double gauged = te.getRenderGauge();
-		Gauge gauge = Gauge.from(gauged);
 
 		StandardModel model = new StandardModel();
 		if (te instanceof TileRail && ((TileRail) te).info != null) {
 			if(((TileRail) te).info.switchBranchIndex <= 1) {
 				model.addCustom((state, pt) -> {
+					if (PlacedRailBatch.skipPlacedRail(state)) {
+						return;
+					}
 					RailInfo info = ((TileRail) te).info;
 					if (info.settings.type.isSwitch()) {
 						TileRail rail = (TileRail) te;
@@ -50,6 +51,17 @@ public class RailBaseModel {
 				});
 			}
 		}
+
+		if (skipBed) {
+			return model;
+		}
+
+		float bedHeight = te.getBedHeight();
+        Plane bedFace = te.getBedFace();
+		int snow = te.getSnowLayers();
+		Augment augment = te.getAugment();
+		double gauged = te.getRenderGauge();
+		Gauge gauge = Gauge.from(gauged);
 
 		Matrix4 bedblockMatrix4;
 		if(bedHeight > 0) bedblockMatrix4 = new Matrix4().scale(1, bedHeight, 1);

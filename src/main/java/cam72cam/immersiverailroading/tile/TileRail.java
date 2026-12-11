@@ -9,6 +9,7 @@ import cam72cam.immersiverailroading.entity.physics.Simulation;
 import cam72cam.immersiverailroading.library.SwitchState;
 import cam72cam.immersiverailroading.library.TrackItems;
 import cam72cam.immersiverailroading.registry.DefinitionManager;
+import cam72cam.immersiverailroading.render.rail.PlacedRailBatch;
 import cam72cam.immersiverailroading.track.BuilderBase;
 import cam72cam.immersiverailroading.track.TrackBase;
 import cam72cam.immersiverailroading.track.graph.TrackCircuitMarker.Attachment;
@@ -78,7 +79,7 @@ public class TileRail extends TileRailBase {
 	
 	@Override
 	public double getRenderDistance() {
-		return ConfigGraphics.TrackRenderDistance;
+		return PlacedRailBatch.skipRailRenderer() ? 0 : ConfigGraphics.TrackRenderDistance;
 	}
 
 	public void setSwitchState(SwitchState state) {

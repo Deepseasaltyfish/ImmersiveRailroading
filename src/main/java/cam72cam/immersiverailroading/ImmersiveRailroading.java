@@ -21,6 +21,7 @@ import cam72cam.immersiverailroading.render.block.RailBaseModel;
 import cam72cam.immersiverailroading.render.item.*;
 import cam72cam.immersiverailroading.render.multiblock.MBBlueprintRender;
 import cam72cam.immersiverailroading.render.multiblock.TileMultiblockRender;
+import cam72cam.immersiverailroading.render.rail.PlacedRailBatch;
 import cam72cam.immersiverailroading.render.rail.RailPreviewRender;
 import cam72cam.immersiverailroading.thirdparty.CompatLoader;
 import cam72cam.immersiverailroading.tile.TileMultiblock;
@@ -278,6 +279,7 @@ public class ImmersiveRailroading extends ModCore.Mod {
 				Audio.setSoundChannels(ConfigSound.customAudioChannels);
 				break;
 			case SETUP:
+				PlacedRailBatch.register();
 				GlobalRender.registerItemMouseover(IRItems.ITEM_TRACK_BLUEPRINT, TrackBlueprintItemModel::renderMouseover);
 				GlobalRender.registerRender(TrackBlueprintItemModel::renderAimedAir);
 				GlobalRender.registerItemMouseover(IRItems.ITEM_MANUAL, MBBlueprintRender::renderMouseover);

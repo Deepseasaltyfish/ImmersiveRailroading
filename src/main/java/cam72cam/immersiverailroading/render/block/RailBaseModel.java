@@ -46,7 +46,7 @@ public class RailBaseModel {
 							info = info.with(b -> b.itemHeld = true);
 						}
 					}
-					RailRender.get(info).renderRailModel(state.translate(info.placementInfo.placementPosition));
+					RailRender.get(info).renderPlacedRail(te.getWorld(), te.getPos(), state);
 				});
 			}
 		}

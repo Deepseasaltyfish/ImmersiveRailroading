@@ -8,8 +8,6 @@ import cam72cam.immersiverailroading.util.RailInfo;
 import cam72cam.mod.math.Vec3d;
 import cam72cam.mod.model.common.ModelLoader;
 import cam72cam.mod.model.common.mesh.Model;
-import cam72cam.mod.model.common.mesh.ModelSetBuilder;
-import cam72cam.mod.render.opengl.VBO;
 import cam72cam.mod.resource.Identifier;
 import trackapi.lib.Gauges;
 import util.Matrix4;
@@ -160,36 +158,26 @@ public class TrackModel {
         };
     }
 
-    public VBO getModel(RailInfo info, List<VecYPR> data) {
-        ModelSetBuilder builder = ModelSetBuilder.of(this.model);
+    public record Part(List<String> groups, Matrix4 transform) {}
 
-        if(info.settings.type.isTable()){
-            return renderTable(info, data, builder);
+    public List<Part> getParts(RailInfo info, List<VecYPR> data) {
+        List<Part> parts = new ArrayList<>();
+        if (info.settings.type.isTable()) {
+            Map<TrackModelPart, List<String>> groups = groupNamesMapper.values().iterator().next();
+            for (VecYPR piece : data) {
+                renderPiece(info, piece, parts, groups);
+            }
+        } else {
+            List<String> names = order.getRenderOrder(data.size());
+            for (int i = 0; i < names.size(); i++) {
+                String modelKey = randomMap.get(names.get(i)).get();
+                renderPiece(info, data.get(i), parts, groupNamesMapper.get(modelKey));
+            }
         }
-
-        //Otherwise use generated order to build
-        List<String> names = order.getRenderOrder(data.size());
-        for (int i = 0; i < names.size(); i++) {
-            String modelKey = randomMap.get(names.get(i)).get();
-            Map<TrackModelPart, List<String>> groups = this.groupNamesMapper.get(modelKey);
-
-            renderPiece(info, data.get(i), builder, groups);
-        }
-
-        return builder.buildVBO();
+        return parts;
     }
 
-    private VBO renderTable(RailInfo info, List<VecYPR> data, ModelSetBuilder builder) {
-        Map<TrackModelPart, List<String>> groupNames = this.groupNamesMapper.values().stream().findFirst().get();
-
-        for (VecYPR piece : data) {
-            renderPiece(info, piece, builder, groupNames);
-        }
-
-        return builder.buildVBO();
-    }
-
-    private void renderPiece(RailInfo info, VecYPR piece, ModelSetBuilder builder, Map<TrackModelPart, List<String>> groupNames) {
+    private void renderPiece(RailInfo info, VecYPR piece, List<Part> parts, Map<TrackModelPart, List<String>> groupNames) {
         Matrix4 matrix = new Matrix4();
         matrix.translate(piece.x, piece.y, piece.z);
 
@@ -208,7 +196,7 @@ public class TrackModel {
         List<String> tables = groupNames.get(TrackModelPart.TABLE);
 
         if(piece.getParts().contains(TrackModelPart.TABLE)){
-            builder.append(tables, matrix.copy());
+            parts.add(new Part(tables, matrix.copy()));
         }
 
         if (piece.getLength() != -1) {
@@ -226,10 +214,12 @@ public class TrackModel {
                       .filter(part -> part != TrackModelPart.TABLE)
                       .map(groupNames::get).forEach(groups::addAll);
         }
-        builder.append(groups, matrix);
+        if (!groups.isEmpty()) {
+            parts.add(new Part(groups, matrix));
+        }
         if(!piece.getChildren().isEmpty()){
             for(VecYPR vec : piece.getChildren()){
-                renderPiece(info, vec, builder, groupNames);
+                renderPiece(info, vec, parts, groupNames);
             }
         }
     }

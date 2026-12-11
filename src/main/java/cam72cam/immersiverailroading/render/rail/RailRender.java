@@ -97,6 +97,16 @@ public class RailRender {
 		RailBuilderRender.renderRailBuilder(section.info(), section.pieces(), section.modelKey(), state);
 	}
 
+	public void renderPlacedRail(World world, Vec3i pos, RenderState state) {
+		if (info.settings.type.isTable()) {
+			renderRailModel(state.translate(info.placementInfo.placementPosition));
+		} else if (!isLoaded) {
+			startLoad();
+		} else {
+			PlacedRailBatch.submit(world, pos, info.placementInfo.placementPosition, info, renderData, info.uniqueID, state);
+		}
+	}
+
 	public static List<SwitchRenderData> getSplitSwitchSections(RailInfo info) {
 		RailRender render = get(info, true);
 		if (render.isLoaded) return render.switchData;
@@ -117,7 +127,7 @@ public class RailRender {
 			placedSwitchCache.put(key, sections);
 		}
 		for (SwitchRenderData section : sections.getNow(List.of())) {
-			renderSwitchSection(section, state.clone().translate(section.origin()));
+			PlacedRailBatch.submit(world, rootPos, section.origin(), section.info(), section.pieces(), section.modelKey(), state);
 		}
 	}
 

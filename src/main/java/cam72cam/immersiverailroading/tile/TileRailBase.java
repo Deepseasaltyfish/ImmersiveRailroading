@@ -94,6 +94,8 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 	@TagField("redstoneSensitivity")
 	private RedstoneMode redstoneMode;
 	private int ticksExisted;
+	final void storeTicks(int age) { ticksExisted = age; }
+	void wakeGag() { }
 	public boolean blockUpdate;
 	private Gauge augmentGauge;
 	@Deprecated
@@ -163,6 +165,7 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 		}
 
 		this.augment = augment;
+		wakeGag();
 		Augment.Properties properties = new Augment.Properties("", "","",
 															   CouplerAugmentMode.ENGAGED,
 															   LocoControlMode.THROTTLE,
@@ -268,7 +271,7 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 	private final SingleCache<Vec3i, Vec3i> parentCache = new SingleCache<>(parent -> parent.add(getPos()));
 	public Vec3i getParent() {
 		if (parent == null) {
-			if (ticksExisted > 60 && getWorld().isServer) {
+			if (getTicksExisted() > 60 && getWorld().isServer) {
 				ImmersiveRailroading.warn("Invalid block without parent");
 				// Might be null during init
 				// TODO Provide a method to check if loading finished
@@ -282,6 +285,7 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 	public void setParent(Vec3i pos) {
 		this.parent = pos.subtract(this.getPos());
 		railBedCache = null;
+		wakeGag();
 	}
 
 	public Vec3i getParentWithoutDamage() {
@@ -331,6 +335,7 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 	@Override
 	public void load(TagCompound nbt) {
 		if (!nbt.hasKey("renderBed")) railBedCache = null;
+		wakeGag();
 		int version = 0;
 		if (nbt.hasKey("version")) {
 			version = nbt.getInteger("version");
@@ -670,7 +675,11 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 			return;
 		}
 		
-		ticksExisted += 1;
+		tickAt(ticksExisted + 1, false, false);
+	}
+
+	final void tickAt(int age, boolean planned, boolean flake) {
+		ticksExisted = age;
 
 		// Backfill old saves when the owner becomes available.
 		// Spread the initial checks across ticks; never load the owner chunk for this.
@@ -682,7 +691,9 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 			}
 		}
 
-		if (ConfigBalance.snowAccumulateRate > 0 && ((int) (Math.random() * ConfigBalance.snowAccumulateRate * 10) == 0)) {
+		boolean checkSnow = planned ? flake : ConfigBalance.snowAccumulateRate > 0
+				&& (int) (Math.random() * ConfigBalance.snowAccumulateRate * 10) == 0;
+		if (checkSnow) {
 			if (getWorld().isSnowing(getPos()) && getWorld().canSeeSky(getPos().up())) {
 				this.handleSnowTick();
 			}
@@ -706,6 +717,8 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 
 			TileRail owner = this.getParentTile();
 			if (owner == null) {
+				// Do not destroy a Gag while the owner chunk is still initializing.
+				if (planned && !GagChunkTicker.confirmMissingOwner(this)) return;
 				// Fire update event
 				if (IRBlocks.BLOCK_RAIL_GAG.tryBreak(getWorld(), getPos(), null)) {
 					getWorld().breakBlock(getPos());
@@ -1214,6 +1227,7 @@ public class TileRailBase extends BlockEntityTrackTickable implements IRedstoneP
 		}
 
 		blockUpdate = true;
+		wakeGag();
 		isPowered = getWorld().getRedstone(getPos()) > 0;
 
 		TagCompound data = te.getReplaced();

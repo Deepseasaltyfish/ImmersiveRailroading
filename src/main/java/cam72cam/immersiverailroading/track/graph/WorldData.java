@@ -605,6 +605,11 @@ public class WorldData {
         return topology.getNode(id);
     }
 
+    /** Outgoing edges at a loaded endpoint, without scanning the full graph or loading regions. */
+    public List<TrackEdge> getOutgoingTrackEdges(TrackNodeId id) {
+        return Collections.unmodifiableList(topology.outgoingEdges(id));
+    }
+
     /** Returns a read-only view of the edges in the currently loaded topology. */
     public Set<TrackEdge> getTrackEdges() {
         return topology.getEdges();

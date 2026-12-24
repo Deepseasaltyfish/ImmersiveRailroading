@@ -11,6 +11,7 @@ import cam72cam.mod.world.World;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public class OffWorldMovementTrack {
     private static final int MAX_ITERATIONS = 64;
@@ -352,7 +353,8 @@ public class OffWorldMovementTrack {
     private static TrackEdge pickNextEdgeFrom(WorldData data, TrackEdge incoming, TrackNodeId endNodeId,
                                               Vec3d motion, World world) {
         TrackTopology.SwitchInfo si = data.topology.getSwitch(endNodeId);
-        if (si != null) return pickFromHub(data, incoming, endNodeId, si);
+        if (si != null) return pickFromHub(incoming, endNodeId, si, data.topology.outgoingEdges(endNodeId),
+                () -> si.getState(data));
 
         List<TrackEdge> candidates = data.topology.outgoingEdges(endNodeId);
         if (candidates.isEmpty()) return null;
@@ -387,68 +389,78 @@ public class OffWorldMovementTrack {
      *  - 车从分支来（straightEnd 或 turnStart）→ 直接出外部（不判 switchState，车已经在分支上）
      *  - 车从外部 GAP 来 → 按 switchState 选分支
      */
-    private static TrackEdge pickFromHub(WorldData data, TrackEdge incoming, TrackNodeId hubId,
-                                         TrackTopology.SwitchInfo si) {
+    static TrackEdge pickFromHub(TrackEdge incoming, TrackNodeId hubId, TrackTopology.SwitchInfo si,
+                                 List<TrackEdge> candidates, Supplier<SwitchState> state) {
         TrackNodeId cameFrom = incoming.to.equals(hubId) ? incoming.from : incoming.to;
 
         // Connections at interior samples can split the straight branch into shorter edges.
         boolean fromBranch = incoming.edgeType == TrackEdge.EdgeType.NORMAL
                 || cameFrom.equals(si.straightEnd()) || si.turnStarts().contains(cameFrom);
         if (fromBranch) {
-            return pickExternalFromHub(data, hubId, incoming, si);
+            for (TrackEdge e : candidates) {
+                if (e.edgeType == TrackEdge.EdgeType.GAP && !si.turnStarts().contains(e.to) && !e.equals(incoming)) return e;
+            }
+            return null;
         }
 
-        SwitchState state = si.getState(data);
+        int path = selectedPath(state.get());
         TrackNodeId target;
-        if (state == SwitchState.STRAIGHT || state == SwitchState.NONE) {
+        if (path == 0) {
             target = si.straightEnd();
         } else {
-            int idx = (state == SwitchState.TURN)
-                    ? 0
-                    : state.ordinal() - SwitchState.TURN.ordinal();
+            int idx = path - 1;
             if (idx < 0 || idx >= si.turnStarts().size()) return null;
             target = si.turnStarts().get(idx);
         }
 
-        List<TrackEdge> cands = data.topology.outgoingEdges(hubId);
-        for (TrackEdge e : cands) {
+        for (TrackEdge e : candidates) {
             if (e.equals(incoming)) continue;
             if (e.to.equals(target)) return e;
         }
         return null;
     }
 
-    /* 车从分支来出外部：hub 的 outgoing 里，跳过 NORMAL 和 tie GAP，返回外部 GAP */
-    private static TrackEdge pickExternalFromHub(WorldData data, TrackNodeId hubId,
-                                                 TrackEdge incoming, TrackTopology.SwitchInfo si) {
-        List<TrackEdge> cands = data.topology.outgoingEdges(hubId);
-        for (TrackEdge e : cands) {
-            if (e.equals(incoming)) continue;
-            if (e.edgeType != TrackEdge.EdgeType.GAP) continue;
-            if (si.turnStarts().contains(e.to)) continue;
-            return e;
+    /** Path 0 is the main line; numbered diverging paths follow in switch-state order. */
+    public static int selectedPath(SwitchState state) {
+        return state == SwitchState.NONE || state == SwitchState.STRAIGHT ? 0
+                : 1 + state.ordinal() - SwitchState.TURN.ordinal();
+    }
+
+    /** Resolve the full, forward NORMAL edge without building geometry or loading regions. */
+    public static TrackEdge loadedPathEdge(WorldData data, TrackSingleGeometrySegment segment) {
+        Vec3i pos = segment.getAbsPos();
+        TrackNodeId startId = new TrackNodeId(TrackRegionUtil.vecToRegion(pos), TrackRegionUtil.toRegionBlockPos(pos),
+                segment.switchIdex, segment.gauge, 0);
+        TrackNode from = data.topology.getNode(startId);
+        if (from == null || from.trackSingleGeometrySegment != segment) return null;
+        int lastIndex = segment.pointsCache.size() - 1;
+        for (TrackEdge edge : data.topology.outgoingEdges(startId)) {
+            if (edge.edgeType != TrackEdge.EdgeType.NORMAL) continue;
+            TrackNode to = data.topology.getNode(edge.to);
+            if (to != null && to.trackSingleGeometrySegment == segment && to.index == lastIndex) return edge;
         }
         return null;
+    }
+
+    /** Continue from either endpoint using the same entry-sensitive rules as getNextPosition. */
+    public static TrackEdge nextLoadedEdge(World world, TrackEdge incoming, boolean towardTo, Vec3d heading) {
+        WorldData data = WorldData.get(world);
+        if (data == null || !data.topology.containsEdge(incoming)) return null;
+        TrackNodeId exit = towardTo ? incoming.to : incoming.from;
+        TrackTopology.SwitchInfo hub = data.topology.getSwitch(exit);
+        if (hub != null && data.getTrackBlockLoaded(hub.blockPos()) == null) return null;
+        return pickNextEdgeFrom(data, incoming, exit, heading, world);
     }
 
     public static boolean initAtSample(IRPathingData current, World world, TrackSingleGeometrySegment segment, int index) {
         WorldData data = WorldData.get(world);
         int lastIndex = segment.pointsCache.size() - 1;
         if (data == null || lastIndex <= 0 || index < 0 || index > lastIndex) return false;
-
-        // Every branch has a normal edge from its first sample to its last sample.
-        TrackNodeId startId = new TrackNode(segment, 0, world).id;
-        TrackNode from = data.topology.getNode(startId);
-        if (from == null || from.trackSingleGeometrySegment != segment) return false;
-        for (TrackEdge edge : data.topology.outgoingEdges(startId)) {
-            if (edge.edgeType != TrackEdge.EdgeType.NORMAL) continue;
-            TrackNode to = data.topology.getNode(edge.to);
-            if (to != null && to.trackSingleGeometrySegment == segment && to.index == lastIndex) {
-                advanceOnEdge(current, edge, from, to, (double) index / lastIndex, true, world, new double[4]);
-                return true;
-            }
-        }
-        return false;
+        TrackEdge edge = loadedPathEdge(data, segment);
+        if (edge == null) return false;
+        advanceOnEdge(current, edge, data.topology.getNode(edge.from), data.topology.getNode(edge.to),
+                (double) index / lastIndex, true, world, new double[4]);
+        return true;
     }
 
     public static boolean initCurrent(IRPathingData current, World world, double gauge) {

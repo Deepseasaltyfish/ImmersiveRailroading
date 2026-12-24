@@ -1,0 +1,49 @@
+# IR 离线路网与 SimuRail：开发检查和接入边界
+
+针对 MC 1.21.1、SimuRail `0.1.0+mc1.21.1+f608fa8`。**仅在隔离测试存档试车**。`ImmersiveRailroadingIntegration/src/simurail/java` 下的 `thirdparty.simurail` 随本地选项编入 IR，由 `CompatLoader` 在 SimuRail 存在时注册。没有新建 Create 路网，也没有改 IR 寻路和存档格式。
+
+## 拓扑实验版
+
+- 仅处理服务端主线程、原比例车辆、已加载的 IR 标准轨。冷启动通过 `getParentsAt` 查找附近父轨和端点出边，按距离及方向评分。停车后重载也能尝试找回非当前选中分支和有长度的 GAP；分支几何同分时优先当前选中路径。重合线路没有可持久化的入边信息，不能保证还原原路线。
+- 直接使用 `pointsCache` 相邻样本加节点的物理偏移，不重建 Bézier，不重复计算 offset。每个端点沿自己的 `up()` 减去 `SimurailTracks.STANDARD_HEIGHT`（0.342578125 格），将 IR 轨顶换算为 SimuRail 基面。`SampleLocation.getLocation()` 保留双精度坐标，反向时交换节点。每段法向用两端法向之和与修正后的弦正交化；**仍是分段直弦，段内曲率为零**。
+- 每根轮轴的临时段持有当前 IR 边及采样索引。`PhysicsBogeyAxle.updateTrack` 在接触有效时不再定期重新吸轨。离开当前弦按投影方向顺序走相邻样本，走到边界才调用 `OffWorldMovementTrack.nextLoadedEdge`。从外部进岔按实时状态走，分支出岔不重选；不锁整列车的进路。小于 `TrackNode.GAP_MIN_DIST` 的接缝只连拓扑，其余 GAP 按两端世界坐标过渡。单步最多尝试 64 次，边或几何失效、失去接触或无路时交还原生脱轨及延时重找。
+- 混入仅对 IR 临时段跳过 Create 图匹配和 SimuRail 的 `segment` 存档，保留原生 `y_fixed`、`z_fixed` 和普通轨段存读。不要把旧版写出的普通 Create 直段当成可识别的 IR 数据。没有向 Create 注册路网，没有对接信号、站点、自动导航或离线刚体。暂不支持交叉轨、移动台和 IR 上直接右键装配。
+
+## 碰撞对照实验
+
+Sable 2.0.6 内置 Rapier 使用 `PhysicsColliderBlockGetter` 按 BlockState 烘焙碰撞箱，取不到 UMC 方块实体的实际高度。实验版不移除轨道方块的整体碰撞。通过 Sable 的方块碰撞回调，只过滤静态世界的 `block_rail` / `block_rail_gag` 与同一子世界含有启用且至少一轴正沿 IR 行驶的转向架的车体的接触。过滤范围是该车体与这两类方块的所有接触，不限于当前路线。无法识别对方、独立车体、脱轨车辆、其他障碍及已有第三方回调不覆盖。没有改动原版实体碰撞或轮轴的附着/制动力。
+
+服务端（单机为客户端）启动参数 `-Dir.simurail.railCollision=filter` 为默认；`observe` 仅记录碰撞，`off` 不挂接碰撞回调。切换需重启。检索日志 `[IR-SimuRail]`：`contact` 记录实际接触与过滤/保留次数（间隔汇总）；`lost` 为丢失 IR 接触，`turn` 为单步方向大幅变化，`slowdown` 为短时间内轴速骤降。后三者按轴限频，正常制动、手杖拖动也会触发，不等于已经确诊。
+
+## 本地开发
+
+在 IR 仓库根目录执行（替换为自己的 mods 目录）：
+
+```powershell
+$env:SIMURAIL_MODS_DIR = 'E:\path\to\mods'
+.\gradlew.bat simurailFrameCheck remapJar
+```
+
+也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-contact-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
+
+| 本地文件 | 作用 |
+| --- | --- |
+| SimuRail 0.1.0+mc1.21.1+f608fa8 | 物理转向架、轮轴约束和找轨；声明需要 `sable` 和 `simulated` |
+| Sable 2.0.6 | 子世界和刚体；编译时另取内嵌 Sable Companion |
+| Create Aeronautics Bundled 1.3.2 | 此包中 `simulated` 的来源；编译只取内嵌 Simulated，不要求 Aeronautics 或 Offroad API |
+| Create 6.0.10 | Simulated 的依赖，提供轨材、曲线和图；内含 Flywheel、Ponder、Registrate |
+
+运行验证另用隔离实例。本地生成的 `build.gradle` 已从 NeoForge 21.1.216 改到 21.1.258（`irNeoForgeBuild` 可覆盖；重新运行 UMCSetup 后检查 `loader`），Create 要求 ≥21.1.219，Sable 和 Simulated 要求 ≥21.1.228，SimuRail Navigation 还要求 ≥21.1.248。目标包使用 21.1.258。不要在原实例同时安装 bundled 和单独提取的内嵌 jar。
+
+可选对照组：RailX `0.2.0-build.18` 需 KotlinForForge ≥5.3（包内 5.13.0），RailxOmiyaPlus `1.0.16-astra0925.40` 要求该确切 RailX 版本，对 SimuRail 为可选兼容。Plus 修改曲线查找、道岔、图定位和直段高度偏移保存。SimuRail Navigation `0.3.0-alpha.62` 是导航附属，不是轮轴获取法向量的前置。
+
+## 验证
+
+`simurailFrameCheck` 对实际依赖运行 90 组正反向姿态、坡道变超高、法向高度变换、短弦精度、重复点、越界、反向索引、跨多个采样、非零和零长 GAP、循环保护检查。`HubCheck` 直接调用 IR 岔心选择逻辑，覆盖外部进岔、分支出岔、主线内部拆边、缺失分支和断开的外接轨。它们不启动游戏，不验证整个世界拓扑的构建和物理稳定性。
+
+在隔离实例中替换旧 IR 包（不要共存）。确认启动日志有 `Registered experimental SimuRail finder ... (topology)`。先用 Create 装配，移到 IR 上测试：
+
+1. 水平直轨、坡道、变化超高和 offset，正反向检查轮面高度及抖动。
+2. 相邻平行线和连续曲线，低速倒车及高速跨样本，检查是否跳线；测试非零接缝和重合端点。
+3. 多开岔分别选直、第一和第二分支进岔；驶入分支后扳岔，再倒车出岔。不要在整列通过时扳岔，当前没有整车锁岔。
+4. 分别停在曲线、非选中岔支和有长度的 GAP 上存读，观察首次附着。拆轨后检查解除约束，最后回归普通 Create 轨道的行驶及存读。

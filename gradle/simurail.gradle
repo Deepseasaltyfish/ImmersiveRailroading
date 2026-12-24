@@ -1,0 +1,67 @@
+// Optional compatibility build. Third-party jars are compile-only; supply them separately at runtime.
+def modsDir = providers.gradleProperty('simurailModsDir').orElse(providers.environmentVariable('SIMURAIL_MODS_DIR'))
+if (!modsDir.isPresent()) return
+
+def compatSources = file('ImmersiveRailroadingIntegration/src/simurail/java')
+if (!compatSources.isDirectory()) throw new GradleException('The Integration checkout lacks the SimuRail source set')
+sourceSets.main.java.srcDir compatSources
+base.archivesName = 'ImmersiveRailroading-simurail-contact'
+sourceSets.main.resources.srcDir 'ImmersiveRailroadingIntegration/src/simurail/resources'
+// The generated mod descriptor is shared with ordinary builds. Modify only the processed copy.
+tasks.named('processResources') {
+    inputs.property 'irSimurailTopology', true
+    doLast {
+        def metadata = destinationDir.toPath().resolve('META-INF/neoforge.mods.toml').toFile()
+        def config = 'immersiverailroading.simurail.mixins.json'
+        if (!metadata.getText('UTF-8').contains(config)) {
+            metadata.append("\n[[mixins]]\nconfig=\"${config}\"\nrequiredMods=[\"simurail\"]\n", 'UTF-8')
+        }
+    }
+}
+
+def pack = file(modsDir.get())
+def jarBySuffix = { String suffix ->
+    def matches = pack.listFiles()?.findAll { it.isFile() && it.name.endsWith(suffix) }
+    if (matches?.size() != 1) {
+        throw new GradleException("Expected exactly one *${suffix} in ${pack}, found ${matches?.size() ?: 0}")
+    }
+    matches.first()
+}
+def create = jarBySuffix('create-1.21.1-6.0.10.jar')
+def sable = jarBySuffix('sable-neoforge-1.21.1-2.0.6.jar')
+def aero = jarBySuffix('create-aeronautics-bundled-1.21.1-1.3.2.jar')
+def simurail = jarBySuffix('simurail-0.1.0+mc1.21.1+f608fa8.jar')
+
+// javac does not follow NeoForge Jar-in-Jar metadata.
+def nestedDir = layout.buildDirectory.dir('simurail/compile-libs')
+def extract = tasks.register('extractSimurailCompileLibs', Sync) {
+    from(zipTree(create)) { include 'META-INF/jarjar/*.jar' }
+    from(zipTree(sable)) { include 'META-INF/jarjar/sable-companion-*.jar' }
+    from(zipTree(aero)) { include 'META-INF/jarjar/dev.simulated_team.simulated.*.jar' }
+    into nestedDir
+}
+
+dependencies {
+    compileOnly files(create, sable, simurail)
+    compileOnly fileTree(nestedDir) { include '**/*.jar' }.builtBy(extract)
+}
+
+// Isolate the probe from main output and the published mod.
+def probeClasspath = sourceSets.main.compileClasspath + sourceSets.main.output.classesDirs
+def probeClasses = layout.buildDirectory.dir('simurail/frame-check')
+def compileProbe = tasks.register('compileSimurailFrameCheck', JavaCompile) {
+    source fileTree('gradle/simurail') { include '*.java' }
+    classpath = probeClasspath
+    javaCompiler = javaToolchains.compilerFor(java.toolchain)
+    destinationDirectory = probeClasses
+    options.compilerArgs.add('-proc:none')
+}
+tasks.register('simurailFrameCheck', JavaExec) {
+    group = 'verification'
+    description = 'Check IR track normals in SimuRail in both directions without running Minecraft.'
+    dependsOn compileProbe
+    workingDir layout.buildDirectory.dir('simurail').get().asFile
+    classpath = files(probeClasses) + probeClasspath
+    mainClass = 'cam72cam.immersiverailroading.thirdparty.simurail.SimurailFrameCheck'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}

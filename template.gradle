@@ -26,6 +26,7 @@ dependencies {
 }
 
 apply from: 'ImmersiveRailroadingIntegration/dependencies.gradle'
+apply from: 'gradle/simurail.gradle'
 
 //JAR//
 

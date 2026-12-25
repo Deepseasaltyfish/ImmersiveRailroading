@@ -217,6 +217,7 @@ public final class SimurailFrameCheck {
         checkCursor();
         checkTables();
         checkPlatform();
+        cam72cam.immersiverailroading.thirdparty.sable.StockCheck.run();
         HubCheck.run();
         var monitor = new AxleMonitor();
         check(!monitor.slowing(-8, .01) && monitor.slowing(-.2, .02), "rapid reverse-speed drop");

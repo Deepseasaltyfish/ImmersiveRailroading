@@ -5,16 +5,22 @@ if (!modsDir.isPresent()) return
 def compatSources = file('ImmersiveRailroadingIntegration/src/simurail/java')
 if (!compatSources.isDirectory()) throw new GradleException('The Integration checkout lacks the SimuRail source set')
 sourceSets.main.java.srcDir compatSources
-base.archivesName = 'ImmersiveRailroading-simurail-platforms'
+base.archivesName = 'ImmersiveRailroading-simurail-riding'
+def sableSources = file('ImmersiveRailroadingIntegration/src/sable')
+sourceSets.main.java.srcDir new File(sableSources, 'java')
+sourceSets.main.resources.srcDir new File(sableSources, 'resources')
 sourceSets.main.resources.srcDir 'ImmersiveRailroadingIntegration/src/simurail/resources'
 // The generated mod descriptor is shared with ordinary builds. Modify only the processed copy.
 tasks.named('processResources') {
     inputs.property 'irSimurailTopology', true
+    from(new File(sableSources, 'datapack')) { include 'data/**' }
     doLast {
         def metadata = destinationDir.toPath().resolve('META-INF/neoforge.mods.toml').toFile()
-        def config = 'immersiverailroading.simurail.mixins.json'
-        if (!metadata.getText('UTF-8').contains(config)) {
-            metadata.append("\n[[mixins]]\nconfig=\"${config}\"\nrequiredMods=[\"simurail\"]\n", 'UTF-8')
+        ['simurail', 'sable'].each { mod ->
+            def config = "immersiverailroading.${mod}.mixins.json"
+            if (!metadata.getText('UTF-8').contains(config)) {
+                metadata.append("\n[[mixins]]\nconfig=\"${config}\"\nrequiredMods=[\"${mod}\"]\n", 'UTF-8')
+            }
         }
     }
 }

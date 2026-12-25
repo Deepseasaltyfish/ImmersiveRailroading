@@ -15,11 +15,12 @@
 - 两端记住同一个平台对象；地块复用、移除、跨空间分支、离开 Plot 或母轨方块缺失时不继承原接触。不会为两个空间创建连接。地面与平台、两个平台之间即使肉眼对齐也不属于同一张拓扑。旧平台的道岔若仍有跨空间绝对子轨坐标，会拒绝该分支，不能仅靠更换包还原旧装配的变换。
 - 可选 `PlotRegionMixin` 在 IR 原有区域刷新时，仅为上一周期被搜轨或跟随访问的平台收集已加载区块里的 IR 母轨区域（含跨区域长轨的起点）。没有持续请求时走 IR 原有卸载策略，不增加 Minecraft 区块票，不在物理步里读 `.irr`。冷启动若索引已卸载，可能需等待一次区域刷新和原生重新搜轨。承载平台上的轨道必须已由 IR 登记。
 
-## Sable 原车、乘坐与道岔实验（riding）
+## Sable 原车、乘坐与道岔实验（plotfix）
 
 - `ImmersiveRailroadingIntegration/src/sable` 是独立的 Sable 适配；当前用同一个实验构建选项打包，运行时 `requiredMods=["sable"]`，不引用 SimuRail。内置 `sable:retain_in_sub_level` 追加七类 IR 原车，不需再装单独的标签包。这不是把原车改造成刚体。
 - UMC `EntityPool.checkProximity` 只在比较玩家距离时将平台上的 IR 原车投影到主世界坐标，包括已转离线的车辆。IR `Simulation` 的预测发送距离判断和 UMC `Packet.sendToObserving` 的收件范围使用同一变换。车辆实体、预测数据、车钩、存档、寻路和唤醒区块仍在 Plot 空间。该构建按 UMC `wheel-normal` 的实际方法和 IR 的玩家距离谓词注入，更新依赖或改动 `Simulation` 的 lambda 后需重新验证注入。
 - 仅 IR 原车的 UMC 座位留在 Plot，真实乘客留在世界。上车时把乘客位置逆变换到车所在平台；原版骑乘挂点、UMC 每刻更新、读档恢复、下车、座位转站立时按 Sable 眼位支点投影，避免把玩家区块中心移进 Plot。IR 车内偏移、走动与换车计算仍在原空间；预测包的观察者也要投影，因为 UMC 乘坐时 `getPosition()` 可能返回车内逻辑位置。改动 `ModdedEntity.load`、`EntityRidableRollingStock.onTick` 后需复核 lambda 注入点。
+- Sable 保留区不走 UMC `ChunkManager.flagEntityPos` 的普通区块保活。读旧档时在 `ChunkManager.lambda$setup$3` 从 `chunks.raw` 恢复记录前按 `SubLevelContainer.inBounds` 排除 Plot，避免五参数 `addRegionTicket` 在平台周围创建普通区块；地面记录和原有错误处理不变。不跳过关服保存。验证需连续进出同一存档两次，保留普通地面车辆和物理平台车辆，确认主世界正常退出、重进后两者仍能运行。
 - 新装配的普通和多开道岔：在 Sable `moveBlocks` 复制母轨 NBT 时，用同一个 `AssemblyTransform` 转换 `subInfoPos`，在目标 `TileRail.load` 建图之前完成。相对 `parent` 不平移，未改原方块或离线文件。先测完整道岔的平移装配；不含任意旋转落地后的曲线重定向、已损坏存档修复或部分道岔单独搬运。
 - 用新测试世界或副本，避免历史重复放车同时唤醒。静止平台上放一辆 IR 原车，等待数次实体池扫描，测试驶离、返回、退出重进。另用新建的完整道岔测试装配后两个方向过岔、扳岔与重进。先测静止平台上车、停留、车内走动、下车；再单人驾驶过岔，测试坐下后起立、移动平台转向和普通地面车辆。对照日志确认不再出现 `Cannot drop chunks in plot`。驾驶室射线交互、音效和真实刚体反馈尚未专门适配。
 
@@ -44,7 +45,7 @@ $env:SIMURAIL_MODS_DIR = 'E:\path\to\mods'
 .\gradlew.bat simurailFrameCheck remapJar
 ```
 
-也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-riding-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
+也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-plotfix-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
 
 | 本地文件 | 作用 |
 | --- | --- |

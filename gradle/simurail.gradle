@@ -5,7 +5,7 @@ if (!modsDir.isPresent()) return
 def compatSources = file('ImmersiveRailroadingIntegration/src/simurail/java')
 if (!compatSources.isDirectory()) throw new GradleException('The Integration checkout lacks the SimuRail source set')
 sourceSets.main.java.srcDir compatSources
-base.archivesName = 'ImmersiveRailroading-simurail-riding'
+base.archivesName = 'ImmersiveRailroading-simurail-plotfix'
 def sableSources = file('ImmersiveRailroadingIntegration/src/sable')
 sourceSets.main.java.srcDir new File(sableSources, 'java')
 sourceSets.main.resources.srcDir new File(sableSources, 'resources')

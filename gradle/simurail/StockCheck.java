@@ -6,7 +6,10 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper.AssemblyTransform;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
 
 public final class StockCheck {
     private static void check(boolean ok, String message) {
@@ -14,6 +17,15 @@ public final class StockCheck {
     }
 
     public static void run() {
+        // Reproduce a mixed UMC keep-loaded file: terrain, two old plot anchors, malformed row.
+        String terrain = Long.toString(ChunkPos.asLong(21, -2));
+        var saved = List.of(terrain, Long.toString(ChunkPos.asLong(1280064, 1281600)),
+                "  " + ChunkPos.asLong(1280064, 1282240), "bad");
+        var restored = PlotTickets.terrainOnly(saved, pos -> pos.x == 1280064 && (pos.z == 1281600 || pos.z == 1282240));
+        check(restored.equals(List.of(terrain, "bad")), "restored a plot ticket or removed a terrain entry");
+        check(PlotTickets.terrainOnly(saved, pos -> false).equals(saved), "terrain-only list changed");
+        check(PlotTickets.terrainOnly(saved.subList(1, 3), pos -> true).isEmpty(), "plot-only list not empty");
+
         Vec3 stock = new Vec3(20481028.6, 128.4, 20505607.5);
         Vec3 player = new Vec3(96, -60, -27);
         var pose = new Pose3d();
@@ -71,6 +83,6 @@ public final class StockCheck {
         var original = broken.copy();
         SwitchRelocation.moveBranches(broken, toPlot::apply);
         check(broken.equals(original), "partial rewrite of malformed switch");
-        System.out.println("IR stock proximity, 360 riding poses, moving platform, switch and multiswitch NBT round trips passed");
+        System.out.println("UMC ticket restore, IR stock proximity, 360 riding poses, moving platform, switch and multiswitch NBT round trips passed");
     }
 }

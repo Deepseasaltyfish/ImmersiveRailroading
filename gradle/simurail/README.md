@@ -7,7 +7,13 @@
 - 仅处理服务端主线程、原比例车辆、已加载的 IR 标准轨。冷启动通过 `getParentsAt` 查找附近父轨和端点出边，按距离及方向评分。停车后重载也能尝试找回非当前选中分支和有长度的 GAP；分支几何同分时优先当前选中路径。重合线路没有可持久化的入边信息，不能保证还原原路线。
 - 直接使用 `pointsCache` 相邻样本加节点的物理偏移，不重建 Bézier，不重复计算 offset。每个端点沿自己的 `up()` 减去 `SimurailTracks.STANDARD_HEIGHT`（0.342578125 格），将 IR 轨顶换算为 SimuRail 基面。`SampleLocation.getLocation()` 保留双精度坐标，反向时交换节点。每段法向用两端法向之和与修正后的弦正交化；**仍是分段直弦，段内曲率为零**。
 - 每根轮轴的临时段持有当前 IR 边及采样索引。`PhysicsBogeyAxle.updateTrack` 在接触有效时不再定期重新吸轨。离开当前弦按投影方向顺序走相邻样本，走到边界才调用 `OffWorldMovementTrack.nextLoadedEdge`。从外部进岔按实时状态走，分支出岔不重选；不锁整列车的进路。小于 `TrackNode.GAP_MIN_DIST` 的接缝只连拓扑，其余 GAP 按两端世界坐标过渡。单步最多尝试 64 次，边或几何失效、失去接触或无路时交还原生脱轨及延时重找。
-- 混入仅对 IR 临时段跳过 Create 图匹配和 SimuRail 的 `segment` 存档，保留原生 `y_fixed`、`z_fixed` 和普通轨段存读。不要把旧版写出的普通 Create 直段当成可识别的 IR 数据。没有向 Create 注册路网，没有对接信号、站点、自动导航或离线刚体。暂不支持交叉轨、移动台和 IR 上直接右键装配。
+- 混入仅对 IR 临时段跳过 Create 图匹配和 SimuRail 的 `segment` 存档，保留原生 `y_fixed`、`z_fixed` 和普通轨段存读。不要把旧版写出的普通 Create 直段当成可识别的 IR 数据。没有向 Create 注册路网，没有对接信号、站点、自动导航或离线刚体。暂不支持交叉轨和 IR 上直接右键装配。
+
+## 转盘与移车台
+
+- `WorldData.updateTablePos` 保留台面路径对象，替换采样列表、拓扑节点和连接。轮轴持有旧采样时，只接受同一路径对象的新边，不按距离切换到相邻线路。GAP 必须仍有相同的有向连接和两端路径；拆除、替换、卸载或断开时按原失轨逻辑处理。
+- 跟随台面不依赖车速。更新时唤醒车体，用 `getPartialPhysicsTick()` 在前后两次 IR 最终采样的世界坐标之间插值，只计算本轮轴用到的弦。最后一个子步直接使用新采样，释放旧列表。位姿由 SimuRail 关节带动，不传送车辆、不锁死纵向运动、不另存台面状态。
+- 仅支持已加载的标准轨。先让所有轮轴完整驶入，停车后再动台，等台面与出口对正后再开车。没有增加对接联锁；跨缝时启动、改得很高的台速、强拉车体导致超出原生接触范围，都可能失轨。
 
 ## 碰撞对照实验
 
@@ -24,7 +30,7 @@ $env:SIMURAIL_MODS_DIR = 'E:\path\to\mods'
 .\gradlew.bat simurailFrameCheck remapJar
 ```
 
-也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-contact-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
+也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-tables-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
 
 | 本地文件 | 作用 |
 | --- | --- |
@@ -39,11 +45,12 @@ $env:SIMURAIL_MODS_DIR = 'E:\path\to\mods'
 
 ## 验证
 
-`simurailFrameCheck` 对实际依赖运行 90 组正反向姿态、坡道变超高、法向高度变换、短弦精度、重复点、越界、反向索引、跨多个采样、非零和零长 GAP、循环保护检查。`HubCheck` 直接调用 IR 岔心选择逻辑，覆盖外部进岔、分支出岔、主线内部拆边、缺失分支和断开的外接轨。它们不启动游戏，不验证整个世界拓扑的构建和物理稳定性。
+`simurailFrameCheck` 对实际依赖运行 90 组正反向姿态、坡道变超高、法向高度变换、短弦精度、重复点、越界、反向索引、跨多个采样、非零和零长 GAP、循环保护检查。合成台面样本覆盖双向各一整圈共 7200 个子步、移车台平移、采样数变化、倒车、侧向脱离和对接 GAP。`HubCheck` 直接调用 IR 岔心选择逻辑，覆盖外部进岔、分支出岔、主线内部拆边、缺失分支和断开的外接轨。它们不启动游戏，不验证整个世界拓扑的构建和物理稳定性。
 
-在隔离实例中替换旧 IR 包（不要共存）。确认启动日志有 `Registered experimental SimuRail finder ... (topology)`。先用 Create 装配，移到 IR 上测试：
+在隔离实例中替换旧 IR 包（不要共存）。确认启动日志有 `Registered experimental SimuRail finder ... (tables)`。先用 Create 装配，移到 IR 上测试：
 
 1. 水平直轨、坡道、变化超高和 offset，正反向检查轮面高度及抖动。
 2. 相邻平行线和连续曲线，低速倒车及高速跨样本，检查是否跳线；测试非零接缝和重合端点。
 3. 多开岔分别选直、第一和第二分支进岔；驶入分支后扳岔，再倒车出岔。不要在整列通过时扳岔，当前没有整车锁岔。
 4. 分别停在曲线、非选中岔支和有长度的 GAP 上存读，观察首次附着。拆轨后检查解除约束，最后回归普通 Create 轨道的行驶及存读。
+5. 先使用默认台速：停稳后转盘正反转、跨 0° 和掉头，移车台左右横移。对准另一条线后正向和倒车驶出。检查休眠车辆是否跟随、停车是否漂移、日志有无异常 `lost`。

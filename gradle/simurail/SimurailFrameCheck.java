@@ -102,10 +102,79 @@ public final class SimurailFrameCheck {
         System.out.println("IR sample cursor, reverse travel, physical and zero GAP checks passed");
     }
 
+    private static RailSpan deck(double degrees, double x, int count) {
+        double radians = Math.toRadians(degrees);
+        var points = new java.util.ArrayList<VecYPR>();
+        for (int i = 0; i <= count; i++) {
+            double distance = i * 4.0 / count - 2;
+            points.add(new VecYPR(distance * Math.sin(radians), .342578125, distance * Math.cos(radians),
+                    (float) degrees, 0, 0));
+        }
+        var line = span(TrackEdge.EdgeType.NORMAL, 0, count, 0, 1);
+        return new RailSpan(line.edge(), null, null, points, new Vec3d(x, 0, 0), 0, count);
+    }
+
+    private static void checkTables() {
+        RailSpan.Next noExit = (e, t, h) -> { throw new AssertionError("table searched beyond deck"); };
+        var up = new Vector3d(0, 1, 0);
+        var forward = new Vector3d(0, 0, 1);
+        var fixed = deck(0, -512, 16);
+        var cursor = new RailSpan.Cursor(fixed, 12);
+        var moved = deck(0, -511.97, 16).movingFrom(fixed.points(), fixed.offset(), .25);
+        for (int i = 1; i <= 4; i++) {
+            if (i > 1) moved = moved.substep(i / 4.0);
+            var hit = cursor.onTable(moved, new Vector3d(-512, 0, 1.125), forward, up, false, noExit);
+            check(hit != null && Math.abs(hit.contact().start().x() + 512 - i * .0075) < 1e-9,
+                    "transfer table updates a stationary wheel in world coordinates");
+            cursor = new RailSpan.Cursor(hit.span(), hit.contact().index());
+        }
+        check(moved.motion() == null, "release old samples after final substep");
+        var resized = deck(0, -511.94, 17).movingFrom(moved.points(), moved.offset(), .5);
+        var hit = cursor.onTable(resized, new Vector3d(-511.97, 0, .65), new Vector3d(forward).negate(), up, false, noExit);
+        check(hit != null && hit.contact().index() == 11 && Math.abs(hit.contact().start().x() + 511.955) < 1e-9,
+                "reverse travel during sample count change");
+        check(cursor.onTable(resized, new Vector3d(-510, 0, 1.125), forward, up, false, noExit) == null,
+                "table cannot pull back a derailed wheel");
+        var gap = span(TrackEdge.EdgeType.GAP, 0, 1, 2, 2.5);
+        var updatedEdge = moved.edge();
+        var departure = cursor.onTable(moved, new Vector3d(-511.97, 0, 2.2), forward, up, false,
+                (e, towardTo, heading) -> {
+                    check(e == updatedEdge && towardTo, "use refreshed edge for departure");
+                    return new RailSpan(gap.edge(), null, null, gap.points(), new Vec3d(-511.97, 0, 0), 0, 1);
+                });
+        check(departure != null && departure.span().edge() == gap.edge(), "exit aligned table via GAP");
+        for (int sign : new int[]{-1, 1}) {
+            var previous = deck(0, 0, 16);
+            var rolling = new RailSpan.Cursor(previous, 12);
+            var pos = new Vector3d(0, 0, 1.125);
+            for (int tick = 1; tick <= 900; tick++) {
+                double angle = (360 + sign * tick * .4) % 360;
+                var next = deck(angle, 0, 16);
+                var step = next.movingFrom(previous.points(), previous.offset(), .25);
+                for (int sub = 1; sub <= 4; sub++) {
+                    if (sub > 1) step = step.substep(sub / 4.0);
+                    var dir = new Vector3d(pos).normalize().mul(sign);
+                    var result = rolling.onTable(step, pos, dir, up, false, noExit);
+                    check(result != null && result.contact().index() == 12, "turntable contact across yaw wrap");
+                    var contact = result.contact();
+                    var center = new Vector3d(contact.start()).lerp(contact.end(), .5);
+                    check(center.distance(pos) < .0021 && contact.normal().distance(up) < 1e-9,
+                            "bounded rotation and stable normal");
+                    pos = center;
+                    rolling = new RailSpan.Cursor(step, contact.index());
+                }
+                previous = next;
+            }
+            check(pos.distance(new Vector3d(0, 0, 1.125)) < 1e-8, "no drift after 360 degrees");
+        }
+        System.out.println("Transfer, resampling, exit, contact loss and 7200 turntable substeps passed");
+    }
+
     public static void main(String[] args) {
         Gauge.register(Gauge.STANDARD, "standard");
         checkContact();
         checkCursor();
+        checkTables();
         HubCheck.run();
         var monitor = new AxleMonitor();
         check(!monitor.slowing(-8, .01) && monitor.slowing(-.2, .02), "rapid reverse-speed drop");

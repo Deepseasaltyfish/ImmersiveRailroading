@@ -5,7 +5,7 @@ if (!modsDir.isPresent()) return
 def compatSources = file('ImmersiveRailroadingIntegration/src/simurail/java')
 if (!compatSources.isDirectory()) throw new GradleException('The Integration checkout lacks the SimuRail source set')
 sourceSets.main.java.srcDir compatSources
-base.archivesName = 'ImmersiveRailroading-simurail-tables'
+base.archivesName = 'ImmersiveRailroading-simurail-platforms'
 sourceSets.main.resources.srcDir 'ImmersiveRailroadingIntegration/src/simurail/resources'
 // The generated mod descriptor is shared with ordinary builds. Modify only the processed copy.
 tasks.named('processResources') {

@@ -9,6 +9,12 @@
 - 每根轮轴的临时段持有当前 IR 边及采样索引。`PhysicsBogeyAxle.updateTrack` 在接触有效时不再定期重新吸轨。离开当前弦按投影方向顺序走相邻样本，走到边界才调用 `OffWorldMovementTrack.nextLoadedEdge`。从外部进岔按实时状态走，分支出岔不重选；不锁整列车的进路。小于 `TrackNode.GAP_MIN_DIST` 的接缝只连拓扑，其余 GAP 按两端世界坐标过渡。单步最多尝试 64 次，边或几何失效、失去接触或无路时交还原生脱轨及延时重找。
 - 混入仅对 IR 临时段跳过 Create 图匹配和 SimuRail 的 `segment` 存档，保留原生 `y_fixed`、`z_fixed` 和普通轨段存读。不要把旧版写出的普通 Create 直段当成可识别的 IR 数据。没有向 Create 注册路网，没有对接信号、站点、自动导航或离线刚体。暂不支持交叉轨和 IR 上直接右键装配。
 
+## Sable 物理平台
+
+- 只支持单位缩放下**同一个平台内部**的 IR 标准轨。车辆和承载轨道的平台必须是不同的刚体。沿用 SimuRail 的 `SubLevelUtil` 枚举地面和轮轴附近的候选平台，用 `logicalPose` 逆变换位置、方向、上向量，在各自存储坐标中按同一标准比较接触。跟随时使用原生 `trackAxleFrame`，返回的临时段保持 Plot 坐标，让原生约束绑定到平台并计算相对速度。平台整体运动不需要重建 IR 采样。
+- 两端记住同一个平台对象；地块复用、移除、跨空间分支、离开 Plot 或母轨方块缺失时不继承原接触。不会为两个空间创建连接。地面与平台、两个平台之间即使肉眼对齐也不属于同一张拓扑。多开岔的绝对子轨坐标若未随装配迁移，会拒绝该分支；不修改 NBT、存档或重建道岔。
+- 可选 `PlotRegionMixin` 在 IR 原有区域刷新时，仅为上一周期被搜轨或跟随访问的平台收集已加载区块里的 IR 母轨区域（含跨区域长轨的起点）。没有持续请求时走 IR 原有卸载策略，不增加 Minecraft 区块票，不在物理步里读 `.irr`。冷启动若索引已卸载，可能需等待一次区域刷新和原生重新搜轨。承载平台上的轨道必须已由 IR 登记。
+
 ## 转盘与移车台
 
 - `WorldData.updateTablePos` 保留台面路径对象，替换采样列表、拓扑节点和连接。轮轴持有旧采样时，只接受同一路径对象的新边，不按距离切换到相邻线路。GAP 必须仍有相同的有向连接和两端路径；拆除、替换、卸载或断开时按原失轨逻辑处理。
@@ -17,7 +23,7 @@
 
 ## 碰撞对照实验
 
-Sable 2.0.6 内置 Rapier 使用 `PhysicsColliderBlockGetter` 按 BlockState 烘焙碰撞箱，取不到 UMC 方块实体的实际高度。实验版不移除轨道方块的整体碰撞。通过 Sable 的方块碰撞回调，只过滤静态世界的 `block_rail` / `block_rail_gag` 与同一子世界含有启用且至少一轴正沿 IR 行驶的转向架的车体的接触。过滤范围是该车体与这两类方块的所有接触，不限于当前路线。无法识别对方、独立车体、脱轨车辆、其他障碍及已有第三方回调不覆盖。没有改动原版实体碰撞或轮轴的附着/制动力。
+Sable 2.0.6 内置 Rapier 使用 `PhysicsColliderBlockGetter` 按 BlockState 烘焙碰撞箱，取不到 UMC 方块实体的实际高度。实验版不移除轨道方块的整体碰撞。通过 Sable 的方块碰撞回调，仅当车体有已启用的转向架、且至少一个轮轴正在该轨道所属空间（地面或同一平台）沿 IR 行驶时，过滤该空间内 `block_rail` / `block_rail_gag` 与车体的接触，不限于当前路线。其他平台的轨道仍参与碰撞。无法识别对方、独立车体、脱轨车辆、其他障碍及已有第三方回调不覆盖。没有改动原版实体碰撞或轮轴的附着/制动力。
 
 服务端（单机为客户端）启动参数 `-Dir.simurail.railCollision=filter` 为默认；`observe` 仅记录碰撞，`off` 不挂接碰撞回调。切换需重启。检索日志 `[IR-SimuRail]`：`contact` 记录实际接触与过滤/保留次数（间隔汇总）；`lost` 为丢失 IR 接触，`turn` 为单步方向大幅变化，`slowdown` 为短时间内轴速骤降。后三者按轴限频，正常制动、手杖拖动也会触发，不等于已经确诊。
 
@@ -30,7 +36,7 @@ $env:SIMURAIL_MODS_DIR = 'E:\path\to\mods'
 .\gradlew.bat simurailFrameCheck remapJar
 ```
 
-也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-tables-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
+也可以仅本次传 `"-PsimurailModsDir=E:\path\to\mods"`。不设路径时不编译适配层，也不注册相关 Gradle 任务。启用后测试包为 `build/libs/ImmersiveRailroading-simurail-platforms-*.jar`（不选 shadow 或 downgraded 中间产物），替代而非叠加普通 IR。`gradle/simurail.gradle` 按文件名后缀精确选择版本，允许中文前缀。嵌套 jar 在编译时提取到 `build/simurail/compile-libs`。仅加入 `compileOnly`，不进入 IR 的打包或运行配置；IDE 首次导入若没有嵌套类，先运行上述任务再刷新 Gradle。不要把整个 mods 目录加到 classpath。
 
 | 本地文件 | 作用 |
 | --- | --- |
@@ -45,12 +51,13 @@ $env:SIMURAIL_MODS_DIR = 'E:\path\to\mods'
 
 ## 验证
 
-`simurailFrameCheck` 对实际依赖运行 90 组正反向姿态、坡道变超高、法向高度变换、短弦精度、重复点、越界、反向索引、跨多个采样、非零和零长 GAP、循环保护检查。合成台面样本覆盖双向各一整圈共 7200 个子步、移车台平移、采样数变化、倒车、侧向脱离和对接 GAP。`HubCheck` 直接调用 IR 岔心选择逻辑，覆盖外部进岔、分支出岔、主线内部拆边、缺失分支和断开的外接轨。它们不启动游戏，不验证整个世界拓扑的构建和物理稳定性。
+`simurailFrameCheck` 对实际依赖运行 90 组正反向姿态、坡道变超高、法向高度变换、短弦精度、重复点、越界、反向索引、跨多个采样、非零和零长 GAP、循环保护检查。合成台面样本覆盖双向各一整圈共 7200 个子步、移车台平移、采样数变化、倒车、侧向脱离和对接 GAP。另用 Sable `Pose3d`、SimuRail `Frame3d` 和远端 Plot 坐标测试 360 组平移、旋转、坡度、超高及正反接触。`HubCheck` 直接调用 IR 岔心选择逻辑，覆盖外部进岔、分支出岔、主线内部拆边、缺失分支和断开的外接轨。它们不启动游戏，不验证整个世界拓扑的构建和物理稳定性。
 
-在隔离实例中替换旧 IR 包（不要共存）。确认启动日志有 `Registered experimental SimuRail finder ... (tables)`。先用 Create 装配，移到 IR 上测试：
+在隔离实例中替换旧 IR 包（不要共存）。确认启动日志有 `Registered experimental SimuRail finder ... (platforms)`。先用 Create 装配，移到 IR 上测试：
 
 1. 水平直轨、坡道、变化超高和 offset，正反向检查轮面高度及抖动。
 2. 相邻平行线和连续曲线，低速倒车及高速跨样本，检查是否跳线；测试非零接缝和重合端点。
 3. 多开岔分别选直、第一和第二分支进岔；驶入分支后扳岔，再倒车出岔。不要在整列通过时扳岔，当前没有整车锁岔。
 4. 分别停在曲线、非选中岔支和有长度的 GAP 上存读，观察首次附着。拆轨后检查解除约束，最后回归普通 Create 轨道的行驶及存读。
 5. 先使用默认台速：停稳后转盘正反转、跨 0° 和掉头，移车台左右横移。对准另一条线后正向和倒车驶出。检查休眠车辆是否跟随、停车是否漂移、日志有无异常 `lost`。
+6. 将完整直轨连同母轨、占位轨和平台一起物理化，先让平台稳定，再把**单独装配**的物理车放上去。确认服务端日志 `[IR-SimuRail] platform=` 同时出现世界位置与 Plot 位置。先静止、正反向行车，再平移、旋转、倾斜平台，最后验证同平台曲线、GAP、保存重进、拆除与地块复用。

@@ -6,6 +6,8 @@ import cam72cam.immersiverailroading.track.graph.*;
 import cam72cam.mod.math.Vec3i;
 import cam72cam.mod.math.Vec3d;
 import com.crystaelix.simurail.api.math.Basis3d;
+import com.crystaelix.simurail.api.math.Frame3d;
+import dev.ryanhcode.sable.companion.math.Pose3d;
 import com.crystaelix.simurail.content.track.StraightTrackSegment;
 import java.util.List;
 import org.joml.Vector3d;
@@ -48,8 +50,8 @@ public final class SimurailFrameCheck {
         var next = SampleContact.closest(points, offset, new Vector3d(end).fma(0.1, vector(b.toMatrix3().forward())), dir, up, false, null);
         check(next != null && next.start().distance(hit.end()) < 1e-9, "successive chords");
         var cursor = new RailSpan.Cursor(new RailSpan(null, null, null, points, offset, 0, 3), hit.index());
-        var segment = new StraightTrackSegment(new SimurailCompat.SampleLocation(hit.start(), cursor, true),
-                new SimurailCompat.SampleLocation(hit.end(), cursor, false), 0, 0, hit.normal(), null);
+        var segment = new StraightTrackSegment(new SimurailCompat.SampleLocation(hit.start(), cursor, true, null),
+                new SimurailCompat.SampleLocation(hit.end(), cursor, false, null), 0, 0, hit.normal(), null);
         check(SimurailCompat.isIR(segment.reverse()) && segment.edgeStart() == segment.reverse().edgeEnd(), "cursor reversal");
         check(segment.start().distance(start) < 1e-9 && segment.reverse().start().distance(hit.end()) < 1e-9,
                 "Create node quantization");
@@ -170,11 +172,51 @@ public final class SimurailFrameCheck {
         System.out.println("Transfer, resampling, exit, contact loss and 7200 turntable substeps passed");
     }
 
+    private static void checkPlatform() {
+        // Far storage coordinates: fractional contacts must survive both Sable's pose and segment reversal.
+        var offset = new Vec3d(20481030, 129, 20505607);
+        var a = new VecYPR(.07, .34, -.125, 33, -8, 12);
+        var delta = a.toMatrix3().forward().scale(.25);
+        var b = new VecYPR(a.x + delta.x, a.y + delta.y, a.z + delta.z, 33, -8, 12);
+        var points = List.of(a, b);
+        var chord = SampleContact.chord(a, b, offset);
+        var center = new Vector3d(chord.start()).lerp(chord.end(), .38);
+        var pose = new Pose3d();
+        pose.rotationPoint().set(20481032.5, 128.125, 20505608.25);
+        for (int step = 0; step < 360; step++) {
+            double r = Math.toRadians(step);
+            pose.position().set(-123 + step * .12, 64 + Math.sin(r), 150.1 - step * .23);
+            pose.orientation().rotationYXZ(r, .42 * Math.sin(r), .7 * Math.cos(r));
+            var expected = new Frame3d(chord.basis(), center);
+            if (step % 2 != 0) { expected.direction.negate(); expected.lateral.negate(); }
+            var world = expected.transform(pose, new Frame3d());
+            check(SampleContact.closest(points, offset, world.position, world.direction, world.vertical, false, null) == null,
+                    "global coordinates accidentally found a plot track");
+            var local = RailSpace.localFrame(pose, world.position, world.direction, world.vertical);
+            var nativeAxle = world.transformInverse(pose, new Frame3d());
+            check(local.position.distance(center) < 1e-7 && local.direction.distance(expected.direction) < 1e-10
+                    && local.vertical.distance(expected.vertical) < 1e-10 && local.lateral.distance(expected.lateral) < 1e-10,
+                    "translation / rotation point / track bank");
+            var hit = SampleContact.closest(points, offset, local.position, local.direction, local.vertical, false, null);
+            check(hit != null && hit.score() < 1e-12, "moving plot acquisition");
+            var cursor = new RailSpan.Cursor(new RailSpan(null, null, null, points, offset, 0, 1), 0);
+            var segment = new StraightTrackSegment(new SimurailCompat.SampleLocation(hit.start(), cursor, true, null),
+                    new SimurailCompat.SampleLocation(hit.end(), cursor, false, null), 0, 0, hit.normal(), null);
+            if (step % 2 != 0) segment = segment.reverse();
+            check(segment.inSegmentRange(nativeAxle.position, nativeAxle.vertical, false), "native local frame follow");
+            var frame = segment.frame(segment.projectT(nativeAxle.position), new Frame3d()).transform(pose);
+            check(frame.position.distance(world.position) < 1e-7 && frame.direction.distance(world.direction) < 1e-9
+                    && frame.vertical.distance(world.vertical) < 1e-9, "joint geometry after reversing on a platform");
+        }
+        System.out.println("Sable moving plot: 360 far-coordinate translation, yaw, pitch, bank and reversal checks passed");
+    }
+
     public static void main(String[] args) {
         Gauge.register(Gauge.STANDARD, "standard");
         checkContact();
         checkCursor();
         checkTables();
+        checkPlatform();
         HubCheck.run();
         var monitor = new AxleMonitor();
         check(!monitor.slowing(-8, .01) && monitor.slowing(-.2, .02), "rapid reverse-speed drop");
